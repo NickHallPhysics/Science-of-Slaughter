@@ -573,3 +573,9 @@ font-family:var(--mono); font-size:13px; padding:6px 8px; border-radius:2px;}
   font-weight:700;
   color:var(--brass);
 }
+
+/* Two-state rules (e.g. Melta) draw a click-to-flip button inside the rule row;
+   keep its label ("Melta Range" / "Not Melta Range") on one line. */
+.rule-row .toggle-btn{
+  white-space:nowrap;
+}

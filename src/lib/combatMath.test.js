@@ -1078,4 +1078,56 @@ describe('Vehicle shooting phase', () => {
       }
     });
   });
+
+  describe('computeVehicleHullPointDistribution — damage multiplier', () => {
+    it('defaults to no multiplier', () => {
+      const plain = computeVehicleHullPointDistribution(5, 0.2, 0.15, 0.1, 2, 6);
+      const explicit = computeVehicleHullPointDistribution(5, 0.2, 0.15, 0.1, 2, 6, 1);
+      for (let k = 0; k < plain.length; k++) expect(explicit[k]).toBe(plain[k]);
+    });
+
+    it('multiplies what each Penetrating Hit removes', () => {
+      const d = computeVehicleHullPointDistribution(3, 0, 1, 0, 2, 20, 2); // 3 certain penetrates, 2 x 2 each
+      expect(d[12]).toBeCloseTo(1, 9);
+    });
+
+    it("multiplies Damage first and THEN adds a Critical Hit's +1", () => {
+      const d = computeVehicleHullPointDistribution(2, 0, 0, 1, 2, 20, 2); // each critical: 2 x 2 + 1 = 5
+      expect(d[10]).toBeCloseTo(1, 9);
+    });
+
+    it('does not multiply Hull Points lost to repeating a Status — those are always 1 each', () => {
+      const d = computeVehicleHullPointDistribution(2, 1, 0, 0, 1, 3, 3); // two certain Glances, multiplier 3
+      expect(d[0]).toBeCloseTo(2 / 3, 9);
+      expect(d[1]).toBeCloseTo(1 / 3, 9);
+      expect(d[2]).toBe(0);
+    });
+
+    it('matches a brute-force enumeration using the multiplied Damage', () => {
+      const cases = [
+        [4, 0.2, 0.15, 0.1, 1, 8, 2],
+        [3, 0.3, 0.2, 0.05, 2, 10, 2],
+        [4, 0.25, 0.25, 0.25, 1, 9, 3],
+      ];
+      for (const [dice, g, pn, pc, dmg, hp, mult] of cases) {
+        const actual = computeVehicleHullPointDistribution(dice, g, pn, pc, dmg, hp, mult);
+        const expected = bruteHullPoints(dice, g, pn, pc, dmg * mult, hp); // multiply first; the +1 is then added
+        for (let k = 0; k <= hp; k++) expect(actual[k]).toBeCloseTo(expected[k], 9);
+      }
+    });
+
+    it('is still capped at the vehicle total', () => {
+      const d = computeVehicleHullPointDistribution(2, 0, 1, 0, 2, 5, 2); // 2 x (2 x 2) = 8, capped at 5
+      expect(d[5]).toBeCloseTo(1, 9);
+    });
+
+    it('a bigger multiplier never lowers the chance of destroying the vehicle', () => {
+      let previous = -1;
+      for (let mult = 1; mult <= 4; mult++) {
+        const d = computeVehicleHullPointDistribution(6, 0.1, 0.1, 0.05, 1, 6, mult);
+        expect(d[6]).toBeGreaterThanOrEqual(previous - 1e-12);
+        previous = d[6];
+      }
+    });
+  });
 });

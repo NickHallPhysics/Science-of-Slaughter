@@ -849,3 +849,135 @@ describe('vehicle shooting — Shock (X) end to end', () => {
     expect(r.status.stunned).toBe(0);
   });
 });
+
+describe('resolveVehicleAttackProbabilities — Melta (X)', () => {
+  // Melta carries a two-state toggle rather than a range: 'Melta Range' or 'Not Melta Range'.
+  const melta = (state) => [{ id: 'melta', value: state }];
+  const attack = (rules, hitNeed = 3, S = 7, AV = 12) => resolveVehicleAttackProbabilities(hitNeed, S, AV, null, [], rules, 0);
+
+  it('is inactive without the rule: no Armourbane and no extra Damage', () => {
+    const r = attack([]);
+    expect(r.armourbane).toBe(false);
+    expect(r.meltaInRange).toBe(false);
+    expect(r.damageMultiplier).toBe(1);
+  });
+
+  it('in Melta range the attack has Armourbane — identical results to the Armourbane rule itself', () => {
+    const viaMelta = attack(melta('Melta Range'));
+    const viaArmourbane = attack([{ id: 'armourbane', value: 1 }]);
+    expect(viaMelta.armourbane).toBe(true);
+    expect(viaMelta.pGlance).toBe(0);
+    expect(viaMelta.pPenetrateNormal).toBe(viaArmourbane.pPenetrateNormal);
+    expect(viaMelta.pPenetrateCritical).toBe(viaArmourbane.pPenetrateCritical);
+  });
+
+  it('in Melta range the Damage of Penetrating Hits is doubled', () => {
+    expect(attack(melta('Melta Range')).damageMultiplier).toBe(2);
+  });
+
+  it('Not Melta Range changes nothing at all', () => {
+    expect(attack(melta('Not Melta Range'))).toEqual(attack([]));
+  });
+
+  it('reads the state in any letter case, and never mistakes "Not Melta Range" for being in range', () => {
+    expect(attack(melta('melta range')).damageMultiplier).toBe(2);
+    expect(attack(melta('MELTA RANGE')).damageMultiplier).toBe(2);
+    expect(attack(melta('not melta range')).damageMultiplier).toBe(1);
+    expect(attack(melta('NOT MELTA RANGE')).armourbane).toBe(false);
+  });
+
+  it('ignores a value that is not one of the two states', () => {
+    for (const value of [12, 'Close', '', undefined]) {
+      const r = attack(melta(value));
+      expect(r.damageMultiplier).toBe(1);
+      expect(r.armourbane).toBe(false);
+    }
+  });
+
+  it('with an explicit Armourbane rule as well, Armourbane is not applied twice', () => {
+    const both = attack([...melta('Melta Range'), { id: 'armourbane', value: 1 }]);
+    const meltaOnly = attack(melta('Melta Range'));
+    expect(both.pGlance).toBe(0);
+    expect(both.pPenetrateNormal).toBe(meltaOnly.pPenetrateNormal);
+    expect(both.damageMultiplier).toBe(2); // doubled once, not four-fold
+  });
+
+  it('does not change the chance to hit', () => {
+    expect(attack(melta('Melta Range')).pHit).toBe(attack([]).pHit);
+  });
+
+  it('cannot hurt a vehicle the weapon cannot reach, even in Melta range', () => {
+    const r = attack(melta('Melta Range'), 3, 4, 14); // S + 6 < AV
+    expect(r.pGlance).toBe(0);
+    expect(r.pPenetrateNormal).toBe(0);
+  });
+});
+
+describe('vehicle shooting — Melta (X) end to end', () => {
+  const melta = (state) => [{ id: 'melta', value: state }];
+  const run = ({ hitNeed = 3, S, AV, dice, dmg, hp, rules, invuln = 7, cover = 7, mitFail = 1 }) => {
+    const atk = resolveVehicleAttackProbabilities(hitNeed, S, AV, null, [], rules, dice);
+    const out = resolveVehicleFinalOutcomeProbabilities(atk.pGlance, atk.pPenetrateNormal, atk.pPenetrateCritical, invuln, cover, mitFail);
+    return {
+      hull: computeVehicleHullPointDistribution(dice, out.pGlanceUnsaved, out.pPenetrateNormalUnsaved, out.pPenetrateCriticalUnsaved, dmg, hp, atk.damageMultiplier),
+      status: computeStatusInflictedProbability(dice, out.pGlanceUnsaved, atk.shock),
+    };
+  };
+
+  it('hand-derived, one die, out of range: BS4, S7 vs AV12, Damage 3', () => {
+    // hit 4/6; a Penetrate is 1/6 of hits => 1/9, removing 3 Hull Points. A lone Glance does nothing.
+    const r = run({ S: 7, AV: 12, dice: 1, dmg: 3, hp: 10, rules: melta('Not Melta Range') });
+    expect(r.hull[3]).toBeCloseTo(1 / 9, 9);
+    expect(r.hull[0]).toBeCloseTo(8 / 9, 9);
+  });
+
+  it('hand-derived, one die, in range: Armourbane makes the Glance a Penetrate, and Damage doubles', () => {
+    // Penetrate is now 2/6 of hits => 2/9, each removing 2 x 3 = 6 Hull Points
+    const r = run({ S: 7, AV: 12, dice: 1, dmg: 3, hp: 10, rules: melta('Melta Range') });
+    expect(r.hull[6]).toBeCloseTo(2 / 9, 9);
+    expect(r.hull[0]).toBeCloseTo(7 / 9, 9);
+    expect(r.hull[3]).toBe(0);
+  });
+
+  it('out of range is identical to having no Melta rule at all', () => {
+    const without = run({ S: 7, AV: 12, dice: 6, dmg: 2, hp: 4, rules: [] });
+    const outOfRange = run({ S: 7, AV: 12, dice: 6, dmg: 2, hp: 4, rules: melta('Not Melta Range') });
+    for (let k = 0; k < without.hull.length; k++) expect(outOfRange.hull[k]).toBe(without.hull[k]);
+    expect(outOfRange.status.stunned).toBe(without.status.stunned);
+  });
+
+  it('in range always does at least as much damage as out of range', () => {
+    for (const dice of [1, 3, 8]) {
+      const inRange = run({ S: 8, AV: 12, dice, dmg: 1, hp: 5, rules: melta('Melta Range') });
+      const outOfRange = run({ S: 8, AV: 12, dice, dmg: 1, hp: 5, rules: melta('Not Melta Range') });
+      expect(inRange.hull[5]).toBeGreaterThanOrEqual(outOfRange.hull[5] - 1e-12);
+    }
+  });
+
+  it("is capped by the vehicle's Hull Points", () => {
+    // S12 vs AV10 penetrates on 2-6; hit 4/6 => 20/36 = 5/9. Damage 2 doubled is 4, capped at 3 Hull Points.
+    const r = run({ S: 12, AV: 10, dice: 1, dmg: 2, hp: 3, rules: melta('Melta Range') });
+    expect(r.hull[3]).toBeCloseTo(5 / 9, 9);
+    expect(r.hull[0]).toBeCloseTo(4 / 9, 9);
+  });
+
+  it("a Critical Hit adds its +1 AFTER the doubling (multiply first, then add)", () => {
+    // Critical Hit 2+ makes every hit critical (hit 5/6); S12 vs AV10 penetrates 5/6 => 25/36.
+    // Damage 2 doubled = 4, plus the Critical Hit's 1 = 5.
+    const r = run({ S: 12, AV: 10, dice: 1, dmg: 2, hp: 10, rules: [...melta('Melta Range'), { id: 'criticalHit', value: 2 }] });
+    expect(r.hull[5]).toBeCloseTo(25 / 36, 9);
+  });
+
+  it('in range there are no Glancing Hits left, so the Glancing route to a status disappears', () => {
+    const inRange = run({ S: 7, AV: 12, dice: 6, dmg: 2, hp: 4, rules: melta('Melta Range') });
+    const outOfRange = run({ S: 7, AV: 12, dice: 6, dmg: 2, hp: 4, rules: melta('Not Melta Range') });
+    expect(inRange.status.stunned).toBe(0);
+    expect(outOfRange.status.stunned).toBeGreaterThan(0);
+  });
+
+  it('works alongside Shock: in range, Shock is still the only way to a status', () => {
+    const r = run({ S: 7, AV: 12, dice: 1, dmg: 2, hp: 4, rules: [...melta('Melta Range'), { id: 'shock', value: 'Pinned' }] });
+    expect(r.status.pinned).toBeCloseTo(1 / 3, 9); // a hit on an unmodified 5 or 6
+    expect(r.status.stunned).toBe(0);
+  });
+});

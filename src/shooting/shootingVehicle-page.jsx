@@ -194,7 +194,17 @@ function SpecialRuleList({ activeRules, definitions, onAdd, onUpdate, onRemove }
         return (
           <div className="rule-row" key={rule.id}>
             <span className="rule-name">{def.label}</span>
-            {hasOptions ? (
+            {def.valueInput === 'toggle' ? (
+              // A two-state rule (e.g. Melta): one button that flips between its two options.
+              // By convention options[0] is the "on" state, which gets the highlighted look.
+              <button
+                type="button"
+                className={`toggle-btn ${rule.value === def.options[0] ? 'active' : ''}`}
+                onClick={() => onUpdate(rule.id, rule.value === def.options[0] ? def.options[1] : def.options[0], definitions)}
+              >
+                {rule.value}
+              </button>
+            ) : hasOptions ? (
               <select value={rule.value} onChange={(e) => onUpdate(rule.id, typeof def.options[0] === 'number' ? Number(e.target.value) : e.target.value, definitions)}>
                 {def.options.map((v) => (
                   <option key={v} value={v}>{v}{def.optionSuffix ?? '+'}</option>
@@ -320,7 +330,7 @@ export default function Page() {
     const distPenetrateUnsaved = binomialPMF(totalDice, pPenetrateTotalUnsaved);
 
     const distHullPoints = computeVehicleHullPointDistribution(
-      totalDice, outcome.pGlanceUnsaved, outcome.pPenetrateNormalUnsaved, outcome.pPenetrateCriticalUnsaved, dmg, maxHullPoints
+      totalDice, outcome.pGlanceUnsaved, outcome.pPenetrateNormalUnsaved, outcome.pPenetrateCriticalUnsaved, dmg, maxHullPoints, atk.damageMultiplier
     );
     const cdfHullPoints = cdfAtLeast(distHullPoints);
     const statusProbs = computeStatusInflictedProbability(totalDice, outcome.pGlanceUnsaved, atk.shock);
@@ -333,6 +343,7 @@ export default function Page() {
       save: outcome.save,
       distHits, distGlance, distPenetrate, distGlanceUnsaved, distPenetrateUnsaved,
       distHullPoints, cdfHullPoints, statusProbs, shock: atk.shock,
+      armourbane: atk.armourbane, meltaInRange: atk.meltaInRange,
     };
   }, [bs, isSnapShot, fp, modelsFiring, str, dmg, armourValue, maxHullPoints, invuln, cover,
       activeOffensiveRules, activeTraits, activeDefensiveRules, activeMitigationRules]);
@@ -340,7 +351,7 @@ export default function Page() {
   const {
     hitNeed, save,
     distHits, distGlance, distPenetrate, distGlanceUnsaved, distPenetrateUnsaved,
-    distHullPoints, cdfHullPoints, statusProbs, shock,
+    distHullPoints, cdfHullPoints, statusProbs, shock, armourbane, meltaInRange,
   } = results;
 
   const critNeed = getEffectiveCriticalThreshold(bs, activeOffensiveRules, isSnapShot);
@@ -358,13 +369,13 @@ export default function Page() {
         : `Needs ${hitNeed}+ to hit`;
 
   const apThreshold = armourValue - str;
-  const hasArmourbane = activeOffensiveRules.some((r) => r.id === 'armourbane');
+  const hasArmourbane = armourbane; // from the rule itself, or granted by Melta range
   const apHint = apThreshold > 6
     ? `Strength ${str} cannot hurt Armour Value ${armourValue} at all (max possible ${str}+6)`
     : apThreshold < 2
       ? `Any Armour Penetration roll of 2+ Penetrates Armour Value ${armourValue} (a natural 1 always fails)`
       : hasArmourbane
-        ? `Armourbane: an Armour Penetration roll of ${apThreshold}+ Penetrates — no Glancing Hits (a natural 1 always fails)`
+        ? `${meltaInRange ? 'Melta range (Armourbane)' : 'Armourbane'}: an Armour Penetration roll of ${apThreshold}+ Penetrates — no Glancing Hits (a natural 1 always fails)`
         : `Armour Penetration: a roll of ${apThreshold} Glances${apThreshold < 6 ? `, ${apThreshold + 1}+ Penetrates` : ''} (a natural 1 always fails)`;
 
   const mitigation = resolveDamageMitigation(activeMitigationRules);
@@ -436,6 +447,9 @@ export default function Page() {
                   <input {...dmgInput} />
                 </div>
               </div>
+              {meltaInRange && (
+                <div className="hint">Melta range: Penetrating Hits deal double Damage ({dmg} → {dmg * 2}).</div>
+              )}
               <div className="divider-label">Special Rules</div>
               <SpecialRuleList
                 activeRules={activeOffensiveRules}

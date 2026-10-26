@@ -753,6 +753,13 @@ export function resolveVehicleAttackProbabilities(hitNeed, S, AV, innateCritX = 
   const shockValue = shockRule ? String(shockRule.value).toLowerCase() : null;
   const shockStatus = VEHICLE_STATUSES.includes(shockValue) ? shockValue : null;
 
+  // Melta (X): the web app has no model ranges, so instead of a range value the rule carries a
+  // two-state toggle — 'Melta Range' (target within X) or 'Not Melta Range'. In range, the attack
+  // has Armourbane and the Damage of its Penetrating Hits is doubled. Matched case-insensitively
+  // and by EQUALITY, because "not melta range" contains the words "melta range".
+  const meltaRule = activeOffensiveRules.find((r) => r.id === 'melta');
+  const meltaInRange = !!meltaRule && String(meltaRule.value).toLowerCase() === 'melta range';
+
   let pHit, pCriticalHit, pNormalHit;
   let pShockTrigger = 0; // chance per die that Shock is triggered
 
@@ -816,7 +823,8 @@ export function resolveVehicleAttackProbabilities(hitNeed, S, AV, innateCritX = 
   // so there is nothing to upgrade), a weapon that cannot reach AV still
   // cannot hurt it, and Critical Hit's +1 Damage applies to an upgraded hit
   // because it genuinely is a Penetrating Hit.
-  if (activeOffensiveRules.some((r) => r.id === 'armourbane')) {
+  const armourbane = meltaInRange || activeOffensiveRules.some((r) => r.id === 'armourbane');
+  if (armourbane) {
     pPenetrateGivenHit += pGlanceGivenHit;
     pGlanceGivenHit = 0;
   }
@@ -827,6 +835,9 @@ export function resolveVehicleAttackProbabilities(hitNeed, S, AV, innateCritX = 
     pPenetrateNormal: pNormalHit * pPenetrateGivenHit,
     pPenetrateCritical: pCriticalHit * pPenetrateGivenHit,
     shock: shockStatus ? { status: shockStatus, pTrigger: pShockTrigger, pHit } : null,
+    armourbane,                                  // true if Armourbane applies, by the rule itself or via Melta
+    meltaInRange,
+    damageMultiplier: meltaInRange ? 2 : 1,      // applies to the Damage of Penetrating Hits only
   };
 }
 
@@ -918,11 +929,14 @@ function _buildVehicleOutcomeJoint(totalDice, pGlance, pPenetrateNormal, pPenetr
  * (once destroyed, further damage is wasted — same convention as
  * infantry casualties never exceeding the unit's model count).
  */
-export function computeVehicleHullPointDistribution(totalDice, pGlanceUnsaved, pPenetrateNormalUnsaved, pPenetrateCriticalUnsaved, dmg, maxHullPoints) {
+export function computeVehicleHullPointDistribution(totalDice, pGlanceUnsaved, pPenetrateNormalUnsaved, pPenetrateCriticalUnsaved, dmg, maxHullPoints, damageMultiplier = 1) {
   const joint = _buildVehicleOutcomeJoint(totalDice, pGlanceUnsaved, pPenetrateNormalUnsaved, pPenetrateCriticalUnsaved);
   const distHullPointsLost = new Array(maxHullPoints + 1).fill(0);
   for (const { g, pn, pc, prob } of joint) {
-    const penetrateHP = pn * dmg + pc * (dmg + 1);
+    // A damage multiplier (Melta) is applied BEFORE additive bonuses (a Critical Hit's +1), following
+    // the usual convention of multiplying first. It affects Penetrating Hits only — Hull Points lost to
+    // repeating a Status (below) are always exactly 1 each.
+    const penetrateHP = pn * (dmg * damageMultiplier) + pc * (dmg * damageMultiplier + 1);
     const escDist = resolveEscalationHPDistribution(g);
     for (const [escHP, escP] of escDist.entries()) {
       const totalHP = Math.min(maxHullPoints, penetrateHP + escHP);

@@ -68,6 +68,17 @@ export const OFFENSIVE_SPECIAL_RULE_DEFINITIONS = [
     description: 'Hit Tests made by Imperial Fists with Bolt or Auto weapons gain a +1.',
   },
   {
+    id: 'melta',
+    label: 'Melta',
+    valueLabel: 'X',
+    options: ['Melta Range', 'Not Melta Range'], // the first is the "on" state
+    defaultValue: 'Melta Range',
+    valueInput: 'toggle', // draw a click-to-flip button instead of a drop-down
+    optionSuffix: '',
+    phaseApplicable: ['shooting_vehicle'],
+    description: 'If at least one Model in the targeted Vehicle Unit is within X of the firer, the attack has Armourbane and the Damage of its Penetrating Hits is doubled.',
+  },
+  {
     id: 'murderous',
     label: 'Murderous',
     valueLabel: 'X',
