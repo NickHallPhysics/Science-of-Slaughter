@@ -16,6 +16,7 @@ import {
   getInnateCriticalX,
   getEffectiveCriticalThreshold,
   resolveVehicleAttackProbabilities,
+  applyWeaponCharacteristicModifiers,
   resolveVehicleFinalOutcomeProbabilities,
   computeVehicleHullPointDistribution,
   computeStatusInflictedProbability,
@@ -35,6 +36,16 @@ import {
 Chart.register(BarController, BarElement, CategoryScale, LinearScale, Tooltip);
 
 const PHASE = 'shooting_vehicle';
+
+const CHARACTERISTIC_NAMES = { S: 'Strength', D: 'Damage', FP: 'Firepower', AP: 'AP' };
+
+// One-line description of what Ordnance did to the weapon profile, or null if it did nothing.
+function ordnanceHint(o) {
+  if (!o || !o.applied) return null;
+  return o.characteristic === 'AP'
+    ? `Ordnance (stationary): AP becomes 2 (was ${o.before}).`
+    : `Ordnance (stationary): ${CHARACTERISTIC_NAMES[o.characteristic]} doubled (${o.before} → ${o.after}).`;
+}
 
 const COLORS = {
   hits: '#a56a1fcc',
@@ -211,6 +222,17 @@ function SpecialRuleList({ activeRules, definitions, onAdd, onUpdate, onRemove }
                 ))}
               </select>
             ) : null}
+            {def.stateToggle ? (
+              // A second control on the same rule (e.g. Ordnance's Stationary / Moved).
+              // By convention options[0] is the "on" state, which gets the highlighted look.
+              <button
+                type="button"
+                className={`toggle-btn ${rule.state === def.stateToggle.options[0] ? 'active' : ''}`}
+                onClick={() => onUpdate(rule.id, rule.state === def.stateToggle.options[0] ? def.stateToggle.options[1] : def.stateToggle.options[0], definitions, 'state')}
+              >
+                {rule.state}
+              </button>
+            ) : null}
             <button type="button" className="rule-remove" onClick={() => onRemove(rule.id, definitions)} aria-label={`Remove ${def.label}`}>×</button>
           </div>
         );
@@ -269,22 +291,23 @@ export default function Page() {
     const hasTraits = Array.isArray(def.traitsValid) && def.traitsValid.length > 0;
     const value = hasOptions ? def.defaultValue : def.fixedValue;
     const traits = hasTraits ? def.traitsValid : [];
+    const newRule = { id, value, traits, ...(def.stateToggle ? { state: def.stateToggle.defaultValue } : {}) };
 
     if (definitions === OFFENSIVE_SPECIAL_RULE_DEFINITIONS) {
-      setActiveOffensiveRules((prev) => [...prev, { id, value, traits }]);
+      setActiveOffensiveRules((prev) => [...prev, newRule]);
     } else if (definitions === DEFENSIVE_SPECIAL_RULE_DEFINITIONS) {
-      setActiveDefensiveRules((prev) => [...prev, { id, value, traits }]);
+      setActiveDefensiveRules((prev) => [...prev, newRule]);
     } else if (definitions === DAMAGE_MITIGATION_DEFINITIONS) {
-      setActiveMitigationRules((prev) => [...prev, { id, value, traits }]);
+      setActiveMitigationRules((prev) => [...prev, newRule]);
     }
   }
-  function updateRuleValue(id, value, definitions) {
+  function updateRuleValue(id, value, definitions, field = 'value') {
     const setter = definitions === OFFENSIVE_SPECIAL_RULE_DEFINITIONS ? setActiveOffensiveRules
       : definitions === DEFENSIVE_SPECIAL_RULE_DEFINITIONS ? setActiveDefensiveRules
       : definitions === DAMAGE_MITIGATION_DEFINITIONS ? setActiveMitigationRules
       : null;
     if (!setter) return;
-    setter((prev) => prev.map((r) => (r.id === id ? { ...r, value } : r)));
+    setter((prev) => prev.map((r) => (r.id === id ? { ...r, [field]: value } : r)));
   }
   function removeRule(id, definitions) {
     const setter = definitions === OFFENSIVE_SPECIAL_RULE_DEFINITIONS ? setActiveOffensiveRules
@@ -311,9 +334,12 @@ export default function Page() {
   const results = useMemo(() => {
     const hitNeed = isSnapShot ? needForBSSnapShot(bs) : needForBS(bs);
     const innateCritX = isSnapShot ? null : getInnateCriticalX(bs);
-    const totalDice = fp * modelsFiring;
+    // Rules that modify the weapon's own Characteristics (Ordnance) are applied FIRST, so everything
+    // downstream — dice count, Armour Penetration, Damage — sees the modified profile.
+    const { profile: weapon, ordnance } = applyWeaponCharacteristicModifiers({ fp, str, dmg }, activeOffensiveRules);
+    const totalDice = weapon.fp * modelsFiring;
 
-    const atk = resolveVehicleAttackProbabilities(hitNeed, str, armourValue, innateCritX, activeTraits, activeOffensiveRules, totalDice);
+    const atk = resolveVehicleAttackProbabilities(hitNeed, weapon.str, armourValue, innateCritX, activeTraits, activeOffensiveRules, totalDice);
     const mitigation = resolveDamageMitigation(activeMitigationRules);
     const outcome = resolveVehicleFinalOutcomeProbabilities(
       atk.pGlance, atk.pPenetrateNormal, atk.pPenetrateCritical, invuln, cover, mitigation.pMitigationFail
@@ -330,7 +356,7 @@ export default function Page() {
     const distPenetrateUnsaved = binomialPMF(totalDice, pPenetrateTotalUnsaved);
 
     const distHullPoints = computeVehicleHullPointDistribution(
-      totalDice, outcome.pGlanceUnsaved, outcome.pPenetrateNormalUnsaved, outcome.pPenetrateCriticalUnsaved, dmg, maxHullPoints, atk.damageMultiplier
+      totalDice, outcome.pGlanceUnsaved, outcome.pPenetrateNormalUnsaved, outcome.pPenetrateCriticalUnsaved, weapon.dmg, maxHullPoints, atk.damageMultiplier
     );
     const cdfHullPoints = cdfAtLeast(distHullPoints);
     const statusProbs = computeStatusInflictedProbability(totalDice, outcome.pGlanceUnsaved, atk.shock);
@@ -344,6 +370,7 @@ export default function Page() {
       distHits, distGlance, distPenetrate, distGlanceUnsaved, distPenetrateUnsaved,
       distHullPoints, cdfHullPoints, statusProbs, shock: atk.shock,
       armourbane: atk.armourbane, meltaInRange: atk.meltaInRange,
+      weapon, ordnance,
     };
   }, [bs, isSnapShot, fp, modelsFiring, str, dmg, armourValue, maxHullPoints, invuln, cover,
       activeOffensiveRules, activeTraits, activeDefensiveRules, activeMitigationRules]);
@@ -351,7 +378,7 @@ export default function Page() {
   const {
     hitNeed, save,
     distHits, distGlance, distPenetrate, distGlanceUnsaved, distPenetrateUnsaved,
-    distHullPoints, cdfHullPoints, statusProbs, shock, armourbane, meltaInRange,
+    distHullPoints, cdfHullPoints, statusProbs, shock, armourbane, meltaInRange, weapon, ordnance,
   } = results;
 
   const critNeed = getEffectiveCriticalThreshold(bs, activeOffensiveRules, isSnapShot);
@@ -368,10 +395,10 @@ export default function Page() {
         ? `Needs ${hitNeed}+ to hit, needs ${critNeed}+ to Critical Hit`
         : `Needs ${hitNeed}+ to hit`;
 
-  const apThreshold = armourValue - str;
+  const apThreshold = armourValue - weapon.str;
   const hasArmourbane = armourbane; // from the rule itself, or granted by Melta range
   const apHint = apThreshold > 6
-    ? `Strength ${str} cannot hurt Armour Value ${armourValue} at all (max possible ${str}+6)`
+    ? `Strength ${weapon.str} cannot hurt Armour Value ${armourValue} at all (max possible ${weapon.str}+6)`
     : apThreshold < 2
       ? `Any Armour Penetration roll of 2+ Penetrates Armour Value ${armourValue} (a natural 1 always fails)`
       : hasArmourbane
@@ -448,14 +475,15 @@ export default function Page() {
                 </div>
               </div>
               {meltaInRange && (
-                <div className="hint">Melta range: Penetrating Hits deal double Damage ({dmg} → {dmg * 2}).</div>
+                <div className="hint">Melta range: Penetrating Hits deal double Damage ({weapon.dmg} → {weapon.dmg * 2}).</div>
               )}
+              {ordnanceHint(ordnance) && <div className="hint">{ordnanceHint(ordnance)}</div>}
               <div className="divider-label">Special Rules</div>
               <SpecialRuleList
                 activeRules={activeOffensiveRules}
                 definitions={offensiveDefsForPhase}
                 onAdd={(id) => addRule(id, OFFENSIVE_SPECIAL_RULE_DEFINITIONS)}
-                onUpdate={(id, value) => updateRuleValue(id, value, OFFENSIVE_SPECIAL_RULE_DEFINITIONS)}
+                onUpdate={(id, value, _defs, field) => updateRuleValue(id, value, OFFENSIVE_SPECIAL_RULE_DEFINITIONS, field)}
                 onRemove={(id) => removeRule(id, OFFENSIVE_SPECIAL_RULE_DEFINITIONS)}
               />
             </div>
@@ -499,7 +527,7 @@ export default function Page() {
                 activeRules={activeMitigationRules}
                 definitions={mitigationDefsForPhase}
                 onAdd={(id) => addRule(id, DAMAGE_MITIGATION_DEFINITIONS)}
-                onUpdate={(id, value) => updateRuleValue(id, value, DAMAGE_MITIGATION_DEFINITIONS)}
+                onUpdate={(id, value, _defs, field) => updateRuleValue(id, value, DAMAGE_MITIGATION_DEFINITIONS, field)}
                 onRemove={(id) => removeRule(id, DAMAGE_MITIGATION_DEFINITIONS)}
               />
               <div className="hint">{mitigationHint}</div>
@@ -508,7 +536,7 @@ export default function Page() {
                 activeRules={activeDefensiveRules}
                 definitions={defensiveDefsForPhase}
                 onAdd={(id) => addRule(id, DEFENSIVE_SPECIAL_RULE_DEFINITIONS)}
-                onUpdate={(id, value) => updateRuleValue(id, value, DEFENSIVE_SPECIAL_RULE_DEFINITIONS)}
+                onUpdate={(id, value, _defs, field) => updateRuleValue(id, value, DEFENSIVE_SPECIAL_RULE_DEFINITIONS, field)}
                 onRemove={(id) => removeRule(id, DEFENSIVE_SPECIAL_RULE_DEFINITIONS)}
               />
             </div>

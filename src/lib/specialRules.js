@@ -89,6 +89,17 @@ export const OFFENSIVE_SPECIAL_RULE_DEFINITIONS = [
     description: 'A to-wound roll ≥ X (before modifiers) ignores the Eternal Warrior (X) special rule',
   },
   {
+    id: 'ordnance',
+    label: 'Ordnance',
+    valueLabel: 'X',
+    options: ['S', 'D', 'FP'], // the Characteristic that gains the x2 modifier ('AP' can be added later)
+    defaultValue: 'S',
+    optionSuffix: '',
+    stateToggle: { options: ['Stationary', 'Moved'], defaultValue: 'Stationary' }, // options[0] is the "on" state
+    phaseApplicable: ['shooting_vehicle'],
+    description: 'If the firing unit remained stationary in its previous Movement Phase, Characteristic X gets a x2 modifier (AP becomes AP 2 instead).',
+  },
+  {
     id: 'poisoned',
     label: 'Poisoned',
     valueLabel: 'X',

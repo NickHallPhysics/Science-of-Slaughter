@@ -15,6 +15,7 @@ import {
   resolveVehicleFinalOutcomeProbabilities, 
   computeStatusInflictedProbability,
   computeModelsRemovedMultiTier,
+  applyWeaponCharacteristicModifiers,
   mean,
 } from './combatMath.js';
 import {
@@ -513,13 +514,6 @@ describe('resolveAttackProbabilities — Legiones Astartes: Imperial Fists', () 
 
 // ============================================================================
 // Vehicle shooting phase, special rules
-//
-// Add these to the existing import list from './combatMath.js'
-// (needForBS, needForBSSnapShot and getInnateCriticalX are already imported there):
-//   resolveVehicleAttackProbabilities,
-//   resolveVehicleFinalOutcomeProbabilities,
-//   computeStatusInflictedProbability,
-//   computeVehicleHullPointDistribution,
 // ============================================================================
 
 describe('resolveVehicleAttackProbabilities — rules that have no effect on Vehicles', () => {
@@ -979,5 +973,178 @@ describe('vehicle shooting — Melta (X) end to end', () => {
     const r = run({ S: 7, AV: 12, dice: 1, dmg: 2, hp: 4, rules: [...melta('Melta Range'), { id: 'shock', value: 'Pinned' }] });
     expect(r.status.pinned).toBeCloseTo(1 / 3, 9); // a hit on an unmodified 5 or 6
     expect(r.status.stunned).toBe(0);
+  });
+});
+
+describe('applyWeaponCharacteristicModifiers — Ordnance (X)', () => {
+  // The rule carries two controls: `value` is the Characteristic (S, D or FP — AP is supported for later)
+  // and `state` is the Stationary / Moved toggle.
+  const ordnance = (value, state) => [{ id: 'ordnance', value, state }];
+  const PROFILE = { fp: 2, str: 5, dmg: 3, ap: 5 };
+
+  it('does nothing without the rule', () => {
+    const r = applyWeaponCharacteristicModifiers(PROFILE, []);
+    expect(r.profile).toEqual(PROFILE);
+    expect(r.ordnance).toBe(null);
+  });
+
+  it('Stationary doubles exactly the chosen Characteristic and nothing else', () => {
+    const expected = { S: { ...PROFILE, str: 10 }, D: { ...PROFILE, dmg: 6 }, FP: { ...PROFILE, fp: 4 } };
+    for (const [characteristic, profile] of Object.entries(expected)) {
+      expect(applyWeaponCharacteristicModifiers(PROFILE, ordnance(characteristic, 'Stationary')).profile).toEqual(profile);
+    }
+  });
+
+  it('Moved changes nothing, whichever Characteristic is chosen', () => {
+    for (const characteristic of ['S', 'D', 'FP', 'AP']) {
+      const r = applyWeaponCharacteristicModifiers(PROFILE, ordnance(characteristic, 'Moved'));
+      expect(r.profile).toEqual(PROFILE);
+      expect(r.ordnance.applied).toBe(false);
+      expect(r.ordnance.stationary).toBe(false);
+    }
+  });
+
+  it('when the Characteristic is AP, AP is set to 2 rather than doubled', () => {
+    for (const ap of [2, 3, 5, 6, 7]) {
+      expect(applyWeaponCharacteristicModifiers({ ...PROFILE, ap }, ordnance('AP', 'Stationary')).profile.ap).toBe(2);
+    }
+  });
+
+  it('ignores a Characteristic the profile does not have — Vehicles have no AP', () => {
+    const vehicleProfile = { fp: 1, str: 5, dmg: 2 };
+    const r = applyWeaponCharacteristicModifiers(vehicleProfile, ordnance('AP', 'Stationary'));
+    expect(r.profile).toEqual(vehicleProfile);
+    expect(r.profile.ap).toBe(undefined);
+    expect(r.ordnance.applied).toBe(false);
+  });
+
+  it('reads the state and the Characteristic in any letter case', () => {
+    expect(applyWeaponCharacteristicModifiers(PROFILE, ordnance('s', 'stationary')).profile.str).toBe(10);
+    expect(applyWeaponCharacteristicModifiers(PROFILE, ordnance('Fp', 'STATIONARY')).profile.fp).toBe(4);
+  });
+
+  it('treats a missing or unrecognised state as Moved', () => {
+    for (const state of [undefined, '', 'Running', 'Not Stationary']) {
+      expect(applyWeaponCharacteristicModifiers(PROFILE, ordnance('S', state)).profile).toEqual(PROFILE);
+    }
+  });
+
+  it('ignores an unrecognised Characteristic', () => {
+    for (const value of ['T', 'Toughness', '', undefined, 3]) {
+      const r = applyWeaponCharacteristicModifiers(PROFILE, ordnance(value, 'Stationary'));
+      expect(r.profile).toEqual(PROFILE);
+      expect(r.ordnance).toBe(null);
+    }
+  });
+
+  it('never mutates the profile it is given', () => {
+    const input = { fp: 2, str: 5, dmg: 3, ap: 5 };
+    applyWeaponCharacteristicModifiers(input, ordnance('S', 'Stationary'));
+    expect(input).toEqual({ fp: 2, str: 5, dmg: 3, ap: 5 });
+  });
+
+  it('reports what it changed, so a page can say so', () => {
+    const r = applyWeaponCharacteristicModifiers(PROFILE, ordnance('D', 'Stationary'));
+    expect(r.ordnance).toEqual({ characteristic: 'D', stationary: true, applied: true, before: 3, after: 6 });
+  });
+
+  it('picks out Ordnance from among a weapon\'s other special rules', () => {
+    const rules = [{ id: 'melta', value: 'Melta Range' }, { id: 'armourbane', value: 1 }, ...ordnance('S', 'Stationary')];
+    expect(applyWeaponCharacteristicModifiers(PROFILE, rules).profile.str).toBe(10);
+  });
+});
+
+describe('vehicle shooting — Ordnance (X) end to end', () => {
+  const ordnance = (value, state) => [{ id: 'ordnance', value, state }];
+
+  // Mirrors the page: modify the weapon profile FIRST, then feed the modified profile to the pipeline.
+  const run = ({ hitNeed = 3, fp = 1, models = 1, S, AV, dmg, hp = 6, rules = [], traits = [] }) => {
+    const { profile } = applyWeaponCharacteristicModifiers({ fp, str: S, dmg }, rules);
+    const dice = profile.fp * models;
+    const atk = resolveVehicleAttackProbabilities(hitNeed, profile.str, AV, null, traits, rules, dice);
+    const out = resolveVehicleFinalOutcomeProbabilities(atk.pGlance, atk.pPenetrateNormal, atk.pPenetrateCritical, 7, 7, 1);
+    return {
+      atk, dice,
+      hull: computeVehicleHullPointDistribution(dice, out.pGlanceUnsaved, out.pPenetrateNormalUnsaved, out.pPenetrateCriticalUnsaved, profile.dmg, hp, atk.damageMultiplier),
+      status: computeStatusInflictedProbability(dice, out.pGlanceUnsaved, atk.shock),
+    };
+  };
+  const expectSame = (a, b) => {
+    for (let k = 0; k < a.hull.length; k++) expect(a.hull[k]).toBeCloseTo(b.hull[k], 9);
+    expect(a.status.stunned).toBeCloseTo(b.status.stunned, 9);
+  };
+
+  it('Moved is identical to having no Ordnance rule', () => {
+    expectSame(
+      run({ fp: 2, models: 3, S: 7, AV: 12, dmg: 2, rules: ordnance('S', 'Moved') }),
+      run({ fp: 2, models: 3, S: 7, AV: 12, dmg: 2, rules: [] })
+    );
+  });
+
+  it('Stationary Ordnance (S) gives exactly the results of a weapon with double the Strength', () => {
+    for (const S of [3, 5, 6, 7]) {
+      expectSame(
+        run({ S, AV: 12, dmg: 2, fp: 2, models: 2, rules: ordnance('S', 'Stationary') }),
+        run({ S: S * 2, AV: 12, dmg: 2, fp: 2, models: 2 })
+      );
+    }
+  });
+
+  it('Stationary Ordnance (D) gives exactly the results of a weapon with double the Damage', () => {
+    for (const dmg of [1, 2, 3]) {
+      expectSame(
+        run({ S: 8, AV: 12, dmg, fp: 2, models: 2, rules: ordnance('D', 'Stationary') }),
+        run({ S: 8, AV: 12, dmg: dmg * 2, fp: 2, models: 2 })
+      );
+    }
+  });
+
+  it('Stationary Ordnance (FP) gives exactly the results of a weapon with double the Firepower', () => {
+    for (const fp of [1, 2, 3]) {
+      expectSame(
+        run({ S: 8, AV: 12, dmg: 2, fp, models: 2, rules: ordnance('FP', 'Stationary') }),
+        run({ S: 8, AV: 12, dmg: 2, fp: fp * 2, models: 2 })
+      );
+    }
+  });
+
+  it('hand-derived: doubling Strength turns a weapon that could only Glance into one that Penetrates', () => {
+    // BS4, S6 vs AV12: 6 + 6 = 12, so S6 can only Glance (and one Glance does nothing). Doubled to S12,
+    // every roll of 2-6 Penetrates: hit 4/6 x 5/6 = 5/9, removing Damage 2.
+    expect(run({ S: 6, AV: 12, dmg: 2, rules: ordnance('S', 'Moved') }).hull[2]).toBe(0);
+    expect(run({ S: 6, AV: 12, dmg: 2, rules: ordnance('S', 'Stationary') }).hull[2]).toBeCloseTo(5 / 9, 9);
+  });
+
+  it('hand-derived: doubling Damage', () => {
+    // S12 vs AV10: hit 4/6, Penetrate 5/6 => 5/9. Damage 3 becomes 6.
+    expect(run({ S: 12, AV: 10, dmg: 3, hp: 10, rules: ordnance('D', 'Moved') }).hull[3]).toBeCloseTo(5 / 9, 9);
+    expect(run({ S: 12, AV: 10, dmg: 3, hp: 10, rules: ordnance('D', 'Stationary') }).hull[6]).toBeCloseTo(5 / 9, 9);
+  });
+
+  it('hand-derived: doubling Firepower doubles the number of dice', () => {
+    expect(run({ fp: 3, models: 2, S: 12, AV: 10, dmg: 1, rules: ordnance('FP', 'Moved') }).dice).toBe(6);
+    expect(run({ fp: 3, models: 2, S: 12, AV: 10, dmg: 1, rules: ordnance('FP', 'Stationary') }).dice).toBe(12);
+  });
+
+  it('Ordnance (D) stacks with Melta: the Characteristic doubles, then Penetrating Hits double again (x4)', () => {
+    // S12 vs AV10, Damage 2 -> 4 (Ordnance) -> 8 (Melta). One die: hit 4/6, Penetrate 5/6 => 5/9.
+    const r = run({ S: 12, AV: 10, dmg: 2, hp: 20, rules: [...ordnance('D', 'Stationary'), { id: 'melta', value: 'Melta Range' }] });
+    expect(r.hull[8]).toBeCloseTo(5 / 9, 9);
+  });
+
+  it("a Critical Hit adds its +1 after BOTH doublings (multiply first, then add)", () => {
+    // Critical Hit 2+ makes every hit critical (5/6); Penetrate 5/6 => 25/36. Damage 2 -> 4 -> 8, plus 1 = 9.
+    const rules = [...ordnance('D', 'Stationary'), { id: 'melta', value: 'Melta Range' }, { id: 'criticalHit', value: 2 }];
+    expect(run({ S: 12, AV: 10, dmg: 2, hp: 20, rules }).hull[9]).toBeCloseTo(25 / 36, 9);
+  });
+
+  it('Imperial Fists sees the doubled Firepower: a fire group of 5+ now qualifies', () => {
+    // FP 3, one model: 3 dice, under the 5 needed, so no +1 to hit. Ordnance (FP) stationary makes 6 dice.
+    const IF_RULE = { id: 'imperialFists', value: 1, traits: ['bolt'] };
+    const BOLT = [{ id: 'bolt' }];
+    const moved = run({ fp: 3, S: 7, AV: 12, dmg: 1, traits: BOLT, rules: [IF_RULE, ...ordnance('FP', 'Moved')] });
+    const stationary = run({ fp: 3, S: 7, AV: 12, dmg: 1, traits: BOLT, rules: [IF_RULE, ...ordnance('FP', 'Stationary')] });
+    expect(moved.atk.pHit).toBeCloseTo(4 / 6, 9);
+    expect(stationary.atk.pHit).toBeCloseTo(5 / 6, 9);
   });
 });

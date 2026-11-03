@@ -984,3 +984,50 @@ export function computeStatusInflictedProbability(totalDice, pGlanceUnsaved, sho
   }
   return result;
 }
+
+// ============================================================
+// Weapon characteristic modifiers — shared by every phase, so the
+// infantry shooting page can use exactly the same function later.
+// ============================================================
+
+// Which weapon-profile property each characteristic code refers to.
+const CHARACTERISTIC_KEYS = { S: 'str', D: 'dmg', FP: 'fp', AP: 'ap' };
+export const WEAPON_CHARACTERISTICS = Object.keys(CHARACTERISTIC_KEYS);
+
+/**
+ * Applies the special rules that modify a weapon's OWN Characteristics to a
+ * weapon profile, and returns the modified profile. The input is never mutated.
+ *
+ * profile: { fp, str, dmg, ap } — any key may be absent where it has no
+ * meaning (Vehicles have no use for AP, so they simply omit `ap`; a modifier
+ * aimed at a characteristic the profile does not have does nothing).
+ *
+ * Ordnance (X): if the firing unit remained stationary (the rule's `state` is
+ * 'Stationary'), Characteristic X gets a x2 modifier — except AP, which is
+ * instead set to AP 2. X is one of S, D, FP or AP. AP is not offered on the
+ * vehicle page, but it is fully supported here for infantry shooting later.
+ *
+ * Returns { profile, ordnance }. `ordnance` is null when the rule is absent or
+ * names an unrecognised characteristic; otherwise it reports what happened
+ * ({ characteristic, stationary, applied, before, after }) so a page can say so.
+ */
+export function applyWeaponCharacteristicModifiers(profile, activeOffensiveRules = []) {
+  const modified = { ...profile };
+  let ordnance = null;
+
+  const rule = activeOffensiveRules.find((r) => r.id === 'ordnance');
+  if (rule) {
+    const characteristic = String(rule.value).toUpperCase();
+    if (Object.prototype.hasOwnProperty.call(CHARACTERISTIC_KEYS, characteristic)) {
+      const key = CHARACTERISTIC_KEYS[characteristic];
+      const stationary = String(rule.state).toLowerCase() === 'stationary'; // a missing state counts as Moved
+      ordnance = { characteristic, stationary, applied: false, before: modified[key], after: modified[key] };
+      if (stationary && modified[key] !== undefined) {
+        modified[key] = characteristic === 'AP' ? 2 : modified[key] * 2;
+        ordnance.after = modified[key];
+        ordnance.applied = true;
+      }
+    }
+  }
+  return { profile: modified, ordnance };
+}
