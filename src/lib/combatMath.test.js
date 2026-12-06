@@ -1131,3 +1131,71 @@ describe('Vehicle shooting phase', () => {
     });
   });
 });
+
+// ============================================================================
+// Hit automatically (no Hit Test)
+// ============================================================================
+
+describe('resolveAttackProbabilities — Hit automatically (no Hit Test)', () => {
+  // resolveAttackProbabilities(hitNeed, S, T, innateCritX, activeTraits, activeOffensiveRules, activeDefensiveRules, numberShots, noHitTest)
+  const auto = (S, T, rules = [], hitNeed = null) => resolveAttackProbabilities(hitNeed, S, T, null, [], rules, [], 0, true);
+  const mass = (buckets) => buckets.reduce((sum, b) => sum + b.prob, 0);
+
+  it('every attack hits', () => {
+    expect(auto(4, 4).pHit).toBe(1);
+  });
+
+  it('hits whatever hit threshold is passed alongside it', () => {
+    for (const need of [2, 4, 6, 7]) expect(auto(4, 4, [], need).pHit).toBe(1);
+  });
+
+  it('leaves the wound roll exactly as normal', () => {
+    for (const [S, T] of [[4, 4], [6, 4], [3, 4], [8, 3]]) {
+      expect(auto(S, T).pWound).toBeCloseTo((7 - needForWound(S, T)) / 6, 9);
+    }
+  });
+
+  it('cannot wound what the wound roll cannot wound', () => {
+    expect(auto(1, 10).pWound).toBe(0);
+  });
+
+  it('the wound probability is the total of the wound buckets, because every attack hits', () => {
+    const r = auto(6, 4);
+    expect(mass(r.buckets)).toBeCloseTo(r.pWound, 9);
+  });
+
+  it('matches an ordinary automatic hit (BS10) whenever no rule reads the Hit Test', () => {
+    const rules = [{ id: 'breaching', value: 5 }, { id: 'shred', value: 6 }, { id: 'poisoned', value: 4 }, { id: 'murderous', value: 5 }];
+    const viaFlag = auto(4, 4, rules);
+    const viaBS10 = resolveAttackProbabilities(null, 4, 4, null, [], rules, [], 0);
+    expect(viaFlag.pWound).toBeCloseTo(viaBS10.pWound, 12);
+    expect(viaFlag.buckets).toEqual(viaBS10.buckets);
+  });
+});
+
+describe('resolveVehicleAttackProbabilities — Hit automatically (no Hit Test)', () => {
+  // resolveVehicleAttackProbabilities(hitNeed, S, AV, innateCritX, activeTraits, activeOffensiveRules, numberShots, noHitTest)
+  const auto = (S, AV, rules = [], hitNeed = null) => resolveVehicleAttackProbabilities(hitNeed, S, AV, null, [], rules, 0, true);
+
+  it('every attack hits, whatever hit threshold is passed alongside it', () => {
+    expect(auto(7, 12).pHit).toBe(1);
+    for (const need of [2, 4, 6, 7]) expect(auto(7, 12, [], need).pHit).toBe(1);
+  });
+
+  it('leaves the Armour Penetration test exactly as normal', () => {
+    const r = auto(7, 12); // roll of 5 Glances, 6 Penetrates
+    expect(r.pGlance).toBeCloseTo(1 / 6, 9);
+    expect(r.pPenetrateNormal).toBeCloseTo(1 / 6, 9);
+  });
+
+  it('a weapon that cannot reach AV still cannot hurt it', () => {
+    const r = auto(4, 14);
+    expect(r.pGlance).toBe(0);
+    expect(r.pPenetrateNormal).toBe(0);
+  });
+
+  it('matches an ordinary automatic hit (BS10) whenever no rule reads the Hit Test', () => {
+    const rules = [{ id: 'melta', value: 'Melta Range' }, { id: 'armourbane', value: 1 }];
+    expect(auto(7, 12, rules)).toEqual(resolveVehicleAttackProbabilities(null, 7, 12, null, [], rules, 0));
+  });
+});

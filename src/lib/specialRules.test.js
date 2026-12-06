@@ -1148,3 +1148,95 @@ describe('vehicle shooting — Ordnance (X) end to end', () => {
     expect(stationary.atk.pHit).toBeCloseTo(5 / 6, 9);
   });
 });
+
+// ============================================================================
+// Hit automatically (no Hit Test) — rules that read the Hit Test roll.
+// ============================================================================
+
+describe('resolveAttackProbabilities — Hit automatically: rules that read the Hit Test roll', () => {
+  // With no Hit Test there is no roll for Rending or Critical Hit to read, so neither can trigger.
+  // A BS10 automatic hit is different: it counts as an unmodified 6, so they DO trigger (shown as the contrast).
+  // S1 vs T10 cannot wound at all, so only a Rending- or Critical-forced wound could.
+  const noTest = (S, T, rules, innateCritX = null) => resolveAttackProbabilities(null, S, T, innateCritX, [], rules, [], 0, true);
+  const bs10 = (S, T, rules, innateCritX = null) => resolveAttackProbabilities(null, S, T, innateCritX, [], rules, [], 0);
+
+  it('Rending cannot trigger — there is no Hit Test roll to read', () => {
+    const rules = [{ id: 'rending', value: 4 }];
+    expect(noTest(1, 10, rules).pWound).toBe(0);
+    expect(bs10(1, 10, rules).pWound).toBe(1);
+  });
+
+  it('an explicit Critical Hit cannot trigger either', () => {
+    const rules = [{ id: 'criticalHit', value: 2 }];
+    expect(noTest(1, 10, rules).pWound).toBe(0);
+    expect(bs10(1, 10, rules).pWound).toBe(1);
+  });
+
+  it('nor can an innate (Ballistic Skill) Critical Hit', () => {
+    expect(noTest(1, 10, [], 2).pWound).toBe(0);
+    expect(bs10(1, 10, [], 2).pWound).toBe(1);
+  });
+
+  it('so no attack is ever promoted to the Critical Hit damage tier', () => {
+    const r = noTest(8, 3, [{ id: 'criticalHit', value: 2 }]);
+    expect(r.buckets.filter((b) => b.dmgTier >= 1).length).toBe(0);
+  });
+
+  it('rules that read the WOUND roll still work: Poisoned rescues an impossible wound', () => {
+    expect(noTest(1, 10, [{ id: 'poisoned', value: 2 }]).pWound).toBeCloseTo(5 / 6, 9);
+  });
+
+  it('Breaching still splits wounds by the wound roll (a 6 in 1 attack in 6)', () => {
+    const r = noTest(4, 4, [{ id: 'breaching', value: 6 }]);
+    const breached = r.buckets.filter((b) => b.breach).reduce((sum, b) => sum + b.prob, 0);
+    expect(breached).toBeCloseTo(1 / 6, 9);
+  });
+
+  it('Imperial Fists has nothing to improve — every attack already hits', () => {
+    const IF_RULE = { id: 'imperialFists', value: 1, traits: ['bolt'] };
+    const withIF = resolveAttackProbabilities(null, 4, 4, null, [{ id: 'bolt' }], [IF_RULE], [], 6, true);
+    const without = resolveAttackProbabilities(null, 4, 4, null, [], [], [], 6, true);
+    expect(withIF.pHit).toBe(1);
+    expect(withIF.buckets).toEqual(without.buckets);
+  });
+});
+
+describe('resolveVehicleAttackProbabilities — Hit automatically: rules that read the Hit Test roll', () => {
+  const noTest = (rules, S = 7, AV = 12, innateCritX = null) => resolveVehicleAttackProbabilities(null, S, AV, innateCritX, [], rules, 0, true);
+  const bs10 = (rules, S = 7, AV = 12, innateCritX = null) => resolveVehicleAttackProbabilities(null, S, AV, innateCritX, [], rules, 0);
+
+  it('Critical Hit cannot trigger: no Penetrating Hit is critical', () => {
+    const rules = [{ id: 'criticalHit', value: 2 }];
+    expect(noTest(rules).pPenetrateCritical).toBe(0);
+    expect(noTest(rules).pPenetrateNormal).toBeCloseTo(1 / 6, 9);
+    expect(bs10(rules).pPenetrateCritical).toBeCloseTo(1 / 6, 9); // contrast: a BS10 hit counts as an unmodified 6
+  });
+
+  it('nor can an innate (Ballistic Skill) Critical Hit', () => {
+    expect(noTest([], 7, 12, 2).pPenetrateCritical).toBe(0);
+    expect(bs10([], 7, 12, 2).pPenetrateCritical).toBeCloseTo(1 / 6, 9);
+  });
+
+  it('Shock cannot trigger — there is no Hit Test result of 5 or 6', () => {
+    const rules = [{ id: 'shock', value: 'Pinned' }];
+    expect(noTest(rules).shock.status).toBe('pinned');
+    expect(noTest(rules).shock.pTrigger).toBe(0);
+    expect(bs10(rules).shock.pTrigger).toBe(1);
+  });
+
+  it('so a Shock weapon that hits automatically gets its status only from Glancing Hits', () => {
+    const atk = noTest([{ id: 'shock', value: 'Pinned' }]);
+    const out = resolveVehicleFinalOutcomeProbabilities(atk.pGlance, atk.pPenetrateNormal, atk.pPenetrateCritical, 7, 7, 1);
+    const status = computeStatusInflictedProbability(4, out.pGlanceUnsaved, atk.shock);
+    expect(status.pinned).toBe(status.stunned);
+    expect(status.pinned).toBe(status.suppressed);
+    expect(status.pinned).toBeGreaterThan(0);
+  });
+
+  it('Melta and Armourbane still apply — they do not depend on the Hit Test', () => {
+    const r = noTest([{ id: 'melta', value: 'Melta Range' }]);
+    expect(r.pGlance).toBe(0);
+    expect(r.pPenetrateNormal).toBeCloseTo(2 / 6, 9);
+    expect(r.damageMultiplier).toBe(2);
+  });
+});

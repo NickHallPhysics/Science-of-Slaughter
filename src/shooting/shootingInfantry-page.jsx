@@ -250,6 +250,7 @@ export default function Page() {
   // firing unit
   const [bs, bsInput] = useNumericField(4, { min: 1, max: 10 });
   const [isSnapShot, setIsSnapShot] = useState(false);
+  const [autoHit, setAutoHit] = useState(false); // "Hit automatically": no Hit Test is made (e.g. a Template weapon)
   const [fp, fpInput] = useNumericField(1, { min: 1, max: 20 });
   const [modelsFiring, modelsFiringInput] = useNumericField(10, { min: 1, max: 100 });
   const [str, strInput] = useNumericField(4, { min: 1, max: 20 });
@@ -343,10 +344,10 @@ export default function Page() {
   const [modelsView, setModelsView] = useState('distributive'); // 'cumulative' | 'distributive'
   const results = useMemo(() => {
     const numberShots = fp * modelsFiring;
-    const hitNeed = isSnapShot ? needForBSSnapShot(bs) : needForBS(bs);
-    const innateCritX = isSnapShot ? null : getInnateCriticalX(bs);
+    const hitNeed = autoHit ? null : (isSnapShot ? needForBSSnapShot(bs) : needForBS(bs));
+    const innateCritX = autoHit || isSnapShot ? null : getInnateCriticalX(bs); // BS is not used when no Hit Test is made
     const { pHit, pWound, wNeed, buckets } =
-      resolveAttackProbabilities(hitNeed, str, tough, innateCritX, activeTraits, activeOffensiveRules, activeDefensiveRules, numberShots);
+      resolveAttackProbabilities(hitNeed, str, tough, innateCritX, activeTraits, activeOffensiveRules, activeDefensiveRules, numberShots, autoHit);
 
     const { pUnsavedTierDplus0, pUnsavedTierDplus1, pUnsavedTierDplus2, 
       pUnsavedTierDplus0Murderous, pUnsavedTierDplus1Murderous, pUnsavedTierDplus2Murderous,
@@ -394,14 +395,14 @@ export default function Page() {
     return { hitNeed, pHit, wNeed, saveNormal, saveBreach, deflagrateRule, deflagrateWoundsCaused, 
       deflagrateUnsaved, totalDice, distHits, distWounds, distUnsaved, distModels, cdfModels, mitigation };
     }, [bs, fp, modelsFiring, str, ap, dmg, tough, woundsPerModel, modelsTarget, armour, invuln, cover, 
-      activeOffensiveRules, activeMitigationRules, activeDefensiveRules, activeTraits, isSnapShot]);
+      activeOffensiveRules, activeMitigationRules, activeDefensiveRules, activeTraits, isSnapShot, autoHit]);
 
   const { saveNormal, saveBreach, deflagrateRule, deflagrateWoundsCaused, deflagrateUnsaved, hitNeed, totalDice, 
     distHits, distWounds, distUnsaved, distModels, cdfModels, hitsPerKill, mitigation } = results;
 
   const modelsChartDist = modelsView === 'cumulative' ? cdfModels : distModels;
 
-  const critNeed = getEffectiveCriticalThreshold(bs, activeOffensiveRules, isSnapShot);
+  const critNeed = getEffectiveCriticalThreshold(bs, activeOffensiveRules, isSnapShot || autoHit);
 
   let saveHint;
   if (saveNormal.saveValue === null) {
@@ -442,17 +443,28 @@ export default function Page() {
                 <div className="field">
                   <label>Ballistic Skill (BS)</label>
                   <div className="bs-input-row">
-                    <input {...bsInput} />
+                    <input {...bsInput} disabled={autoHit} />
                     <button
                       type="button"
                       className={`toggle-btn ${isSnapShot ? 'active' : ''}`}
-                      onClick={() => setIsSnapShot((v) => !v)}
+                      onClick={() => setIsSnapShot((v) => !v)} disabled={autoHit}
                     >
                       Snap Shots
                     </button>
                   </div>
+                  <div className="bs-input-row">
+                    <button
+                      type="button"
+                      className={`toggle-btn ${autoHit ? 'active' : ''}`}
+                      onClick={() => setAutoHit((v) => !v)}
+                    >
+                      Hit automatically
+                    </button>
+                  </div>
                   <div className="hint">
-                    {isSnapShot
+                    {autoHit
+                      ? 'Hits automatically — no Hit Test is made, so Ballistic Skill is not used and nothing that reads the Hit Test roll (Rending, Critical Hit) can trigger.'
+                      : isSnapShot
                       ? (hitNeed > 6
                           ? 'Automatic Fail (Snap Shot)'
                           : critNeed !== null
@@ -584,7 +596,7 @@ export default function Page() {
 
           <div className="stage">
             <div className="stage-head">
-              <div><div className="num">Stage 01 — Ballistic</div><h2>Hits Scored</h2></div>
+              <div><div className="num">{autoHit ? 'Stage 01 — Automatic hits' : 'Stage 01 — Ballistic'}</div><h2>Hits Scored</h2></div>
               <div className="mean"><span className="m-label">Expected</span><span className="m-val">{fmtNum(mean(distHits))}</span></div>
             </div>
             <div className="stage-body">

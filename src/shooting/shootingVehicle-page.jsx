@@ -255,6 +255,7 @@ export default function Page() {
   // --- Firing Unit ---
   const [bs, bsInput] = useNumericField(4, { min: 1, max: 10 });
   const [isSnapShot, setIsSnapShot] = useState(false);
+  const [autoHit, setAutoHit] = useState(false); // "Hit automatically": no Hit Test is made (e.g. a Template weapon)
   const [fp, fpInput] = useNumericField(1, { min: 1, max: 20 });
   const [modelsFiring, modelsFiringInput] = useNumericField(10, { min: 1, max: 100 });
   const [str, strInput] = useNumericField(4, { min: 1, max: 20 });
@@ -332,14 +333,14 @@ export default function Page() {
   );
 
   const results = useMemo(() => {
-    const hitNeed = isSnapShot ? needForBSSnapShot(bs) : needForBS(bs);
-    const innateCritX = isSnapShot ? null : getInnateCriticalX(bs);
+    const hitNeed = autoHit ? null : (isSnapShot ? needForBSSnapShot(bs) : needForBS(bs));
+    const innateCritX = autoHit || isSnapShot ? null : getInnateCriticalX(bs); // BS is not used when no Hit Test is made
     // Rules that modify the weapon's own Characteristics (Ordnance) are applied FIRST, so everything
     // downstream — dice count, Armour Penetration, Damage — sees the modified profile.
     const { profile: weapon, ordnance } = applyWeaponCharacteristicModifiers({ fp, str, dmg }, activeOffensiveRules);
     const totalDice = weapon.fp * modelsFiring;
 
-    const atk = resolveVehicleAttackProbabilities(hitNeed, weapon.str, armourValue, innateCritX, activeTraits, activeOffensiveRules, totalDice);
+    const atk = resolveVehicleAttackProbabilities(hitNeed, weapon.str, armourValue, innateCritX, activeTraits, activeOffensiveRules, totalDice, autoHit);
     const mitigation = resolveDamageMitigation(activeMitigationRules);
     const outcome = resolveVehicleFinalOutcomeProbabilities(
       atk.pGlance, atk.pPenetrateNormal, atk.pPenetrateCritical, invuln, cover, mitigation.pMitigationFail
@@ -372,7 +373,7 @@ export default function Page() {
       armourbane: atk.armourbane, meltaInRange: atk.meltaInRange,
       weapon, ordnance,
     };
-  }, [bs, isSnapShot, fp, modelsFiring, str, dmg, armourValue, maxHullPoints, invuln, cover,
+  }, [bs, isSnapShot, autoHit, fp, modelsFiring, str, dmg, armourValue, maxHullPoints, invuln, cover,
       activeOffensiveRules, activeTraits, activeDefensiveRules, activeMitigationRules]);
 
   const {
@@ -381,9 +382,11 @@ export default function Page() {
     distHullPoints, cdfHullPoints, statusProbs, shock, armourbane, meltaInRange, weapon, ordnance,
   } = results;
 
-  const critNeed = getEffectiveCriticalThreshold(bs, activeOffensiveRules, isSnapShot);
+  const critNeed = getEffectiveCriticalThreshold(bs, activeOffensiveRules, isSnapShot || autoHit);
 
-  const bsHint = isSnapShot
+  const bsHint = autoHit
+    ? 'Hits automatically — no Hit Test is made, so Ballistic Skill is not used and nothing that reads the Hit Test roll (Critical Hit, Shock) can trigger.'
+    : isSnapShot
     ? (hitNeed > 6
         ? 'Automatic Fail (Snap Shot)'
         : critNeed !== null
@@ -441,13 +444,22 @@ export default function Page() {
                 <div className="field">
                   <label>Ballistic Skill (BS)</label>
                   <div className="bs-input-row">
-                    <input {...bsInput} />
+                    <input {...bsInput} disabled={autoHit} />
                     <button
                       type="button"
                       className={`toggle-btn ${isSnapShot ? 'active' : ''}`}
-                      onClick={() => setIsSnapShot((v) => !v)}
+                      onClick={() => setIsSnapShot((v) => !v)} disabled={autoHit}
                     >
                       Snap Shots
+                    </button>
+                  </div>
+                  <div className="bs-input-row">
+                    <button
+                      type="button"
+                      className={`toggle-btn ${autoHit ? 'active' : ''}`}
+                      onClick={() => setAutoHit((v) => !v)}
+                    >
+                      Hit automatically
                     </button>
                   </div>
                   <div className="hint">{bsHint}</div>
@@ -548,7 +560,7 @@ export default function Page() {
 
           <div className="stage">
             <div className="stage-head">
-              <div><div className="num">Stage 01 — Ballistic</div><h2>Hits Scored</h2></div>
+              <div><div className="num">{autoHit ? 'Stage 01 — Automatic hits' : 'Stage 01 — Ballistic'}</div><h2>Hits Scored</h2></div>
               <div className="mean"><span className="m-label">Expected</span><span className="m-val">{fmtNum(mean(distHits))}</span></div>
             </div>
             <div className="stage-body">

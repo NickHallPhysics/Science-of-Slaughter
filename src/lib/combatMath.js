@@ -184,7 +184,7 @@ export function getEffectiveCriticalThreshold(bs, activeOffensiveRules = [], isS
  * All bucket values are ABSOLUTE probabilities (already include pHit), not
  * conditional on a hit.
  */
-export function resolveAttackProbabilities(hitNeed, S, T, innateCritX = null, activeTraits = [], activeOffensiveRules = [], activeDefensiveRules = [], numberShots = 0) {
+export function resolveAttackProbabilities(hitNeed, S, T, innateCritX = null, activeTraits = [], activeOffensiveRules = [], activeDefensiveRules = [], numberShots = 0, noHitTest = false) {
   const rendingRule = activeOffensiveRules.find((r) => r.id === 'rending');
   const poisonedRule = activeOffensiveRules.find((r) => r.id === 'poisoned');
   const breachingRule = activeOffensiveRules.find((r) => r.id === 'breaching');
@@ -239,11 +239,10 @@ export function resolveAttackProbabilities(hitNeed, S, T, innateCritX = null, ac
 
   let pHit;
 
-  if (hitNeed === null) {
-    // BS10-style automatic hit: hit die assumed to be a natural 6.
+  if (hitNeed === null || noHitTest) {
     pHit = 1;
-    const isRending = !!rendingRule;
-    const isCritical = Xcrit !== null;
+    const isRending = !noHitTest && !!rendingRule;
+    const isCritical = !noHitTest && Xcrit !== null;
     const forcedSix = isRending || isCritical;
     if (forcedSix) {
       const breach = !!breachingRule;
@@ -741,7 +740,7 @@ export const VEHICLE_STATUSES = ['stunned', 'pinned', 'suppressed'];
  * (Glancing Hit), pPenetrateNormal / pPenetrateCritical (Penetrating Hit,
  * split by whether +1 Damage applies).
  */
-export function resolveVehicleAttackProbabilities(hitNeed, S, AV, innateCritX = null, activeTraits = [], activeOffensiveRules = [], numberShots = 0) {
+export function resolveVehicleAttackProbabilities(hitNeed, S, AV, innateCritX = null, activeTraits = [], activeOffensiveRules = [], numberShots = 0, noHitTest = false) {
   const explicitCritRule = activeOffensiveRules.find((r) => r.id === 'criticalHit');
   const explicitCritX = explicitCritRule ? explicitCritRule.value : null;
   const critCandidates = [innateCritX, explicitCritX].filter((x) => x !== null);
@@ -763,11 +762,12 @@ export function resolveVehicleAttackProbabilities(hitNeed, S, AV, innateCritX = 
   let pHit, pCriticalHit, pNormalHit;
   let pShockTrigger = 0; // chance per die that Shock is triggered
 
-  if (hitNeed === null) {
-    // automatic hit (e.g. BS10): natural roll assumed to be a 6
+  if (hitNeed === null || noHitTest) {
+    // Automatic hit. BS10 (hitNeed === null): the roll is assumed to be a natural 6, so Critical Hit and Shock
+    // trigger. noHitTest (e.g. a Template weapon): NO Hit Test is made, so there is no roll for them to read.
     pHit = 1;
-    pShockTrigger = shockStatus ? 1 : 0; // natural roll assumed to be a 6, so it always triggers
-    const isCritical = Xcrit !== null; // a natural 6 always satisfies any Xcrit <= 6
+    pShockTrigger = shockStatus && !noHitTest ? 1 : 0;
+    const isCritical = !noHitTest && Xcrit !== null; // a natural 6 satisfies any Xcrit <= 6
     pCriticalHit = isCritical ? 1 : 0;
     pNormalHit = isCritical ? 0 : 1;
   } else {
